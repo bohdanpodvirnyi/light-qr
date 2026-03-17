@@ -32,7 +32,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: LightQR/LightQR.entitlements
         PRODUCT_NAME: LightQR
         MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         ENABLE_PREVIEWS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
@@ -46,11 +46,18 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
         CFBundleExecutable: $(EXECUTABLE_NAME)
+        ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        UIRequiresFullScreen: true
         UIRequiredDeviceCapabilities:
           - arm64
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: "LightQR needs camera access to scan QR codes."
         CFBundleURLTypes:
           - CFBundleURLName: com.bohdanpodvirnyi.lightqrapp
@@ -88,7 +95,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: LightQRWidgetExtension/LightQRWidgetExtension.entitlements
         PRODUCT_NAME: LightQRWidgetExtension
         MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
     info:
