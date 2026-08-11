@@ -14,7 +14,6 @@ final class CameraManager: NSObject {
     private let detectedLock = NSLock()
     private var _hasDetected = false
     private let feedbackGenerator = UINotificationFeedbackGenerator()
-    private weak var captureDevice: AVCaptureDevice?
 
     private var hasDetected: Bool {
         get { detectedLock.withLock { _hasDetected } }
@@ -64,7 +63,6 @@ final class CameraManager: NSObject {
             return
         }
         session.addInput(input)
-        captureDevice = device
 
         let metadataOutput = AVCaptureMetadataOutput()
         guard session.canAddOutput(metadataOutput) else {
@@ -98,19 +96,13 @@ final class CameraManager: NSObject {
             device.focusPointOfInterest = center
         }
 
-        // Seed lens at typical QR distance so AF starts near the target
-        // instead of hunting from 1.0 (macro-close). Then hand off to continuous AF.
-        if device.isFocusModeSupported(.locked) {
-            device.setFocusModeLocked(lensPosition: 0.25) { [weak device] _ in
-                guard let device else { return }
-                do { try device.lockForConfiguration() } catch { return }
-                if device.focusMode != .continuousAutoFocus,
-                   device.isFocusModeSupported(.continuousAutoFocus) {
-                    device.focusMode = .continuousAutoFocus
-                }
-                device.unlockForConfiguration()
-            }
-        } else if device.isFocusModeSupported(.continuousAutoFocus) {
+        if device.isAutoFocusRangeRestrictionSupported {
+            device.autoFocusRangeRestriction = .near
+        }
+        if device.isSmoothAutoFocusSupported {
+            device.isSmoothAutoFocusEnabled = false
+        }
+        if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
 
@@ -120,17 +112,8 @@ final class CameraManager: NSObject {
         if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
         }
-
-        // Max frame rate — pick the range with highest maxFrameRate
-        if let best = device.activeFormat.videoSupportedFrameRateRanges
-            .max(by: { $0.maxFrameRate < $1.maxFrameRate }) {
-            device.activeVideoMinFrameDuration = best.minFrameDuration
-        }
-
-        // iPhone 14 Pro+ macro lens: zoom past minimum focus distance
-        if device.minimumFocusDistance > 120 {
-            let zoom = max(device.minAvailableVideoZoomFactor, 1.5)
-            device.videoZoomFactor = min(zoom, device.activeFormat.videoMaxZoomFactor)
+        if device.isLowLightBoostSupported {
+            device.automaticallyEnablesLowLightBoostWhenAvailable = true
         }
     }
 
@@ -145,7 +128,6 @@ final class CameraManager: NSObject {
             if !self.session.isRunning {
                 self.session.startRunning()
             }
-            self.seedFocus()
         }
         feedbackGenerator.prepare()
     }
@@ -157,20 +139,6 @@ final class CameraManager: NSObject {
             }
         }
     }
-
-    private func seedFocus() {
-        guard let device = captureDevice else { return }
-        do { try device.lockForConfiguration() } catch { return }
-        device.setFocusModeLocked(lensPosition: 0.25) { [weak device] _ in
-            guard let device else { return }
-            do { try device.lockForConfiguration() } catch { return }
-            if device.isFocusModeSupported(.continuousAutoFocus) {
-                device.focusMode = .continuousAutoFocus
-            }
-            device.unlockForConfiguration()
-        }
-        device.unlockForConfiguration()
-    }
 }
 
 // MARK: - Metadata Delegate
@@ -181,17 +149,16 @@ extension CameraManager: AVCaptureMetadataOutputObjectsDelegate {
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        // Thread-safe check-and-set via lock
+        guard let stringValue = metadataObjects.compactMap({ object in
+            (object as? AVMetadataMachineReadableCodeObject)?.stringValue
+        }).first(where: { !$0.isEmpty }) else { return }
+
         let alreadyDetected: Bool = detectedLock.withLock {
             if _hasDetected { return true }
             _hasDetected = true
             return false
         }
-        guard !alreadyDetected,
-              let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-              let stringValue = readable.stringValue,
-              !stringValue.isEmpty
-        else { return }
+        guard !alreadyDetected else { return }
 
         let result = ScanResult.parse(stringValue)
 
