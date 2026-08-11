@@ -32,7 +32,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: LightQR/LightQR.entitlements
         PRODUCT_NAME: LightQR
         MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         ENABLE_PREVIEWS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
@@ -96,7 +96,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: LightQRWidgetExtension/LightQRWidgetExtension.entitlements
         PRODUCT_NAME: LightQRWidgetExtension
         MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
     info:

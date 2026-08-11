@@ -45,6 +45,8 @@ struct ResultOverlay: View {
                 } else if let actionTitle {
                     Button(actionTitle, action: onAction)
                         .buttonStyle(.borderedProminent)
+                        .tint(.white)
+                        .foregroundStyle(.black)
                         .controlSize(.large)
                         .frame(maxWidth: .infinity)
                 }
