@@ -31,8 +31,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.bohdanpodvirnyi.lightqrapp
         CODE_SIGN_ENTITLEMENTS: LightQR/LightQR.entitlements
         PRODUCT_NAME: LightQR
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "3"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         ENABLE_PREVIEWS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
@@ -74,6 +74,7 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.bohdanpodvirnyi.lightqr
+        com.apple.developer.networking.HotspotConfiguration: true
     dependencies:
       - target: LightQRWidgetExtension
         embed: true
@@ -94,8 +95,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.bohdanpodvirnyi.lightqrapp.widget
         CODE_SIGN_ENTITLEMENTS: LightQRWidgetExtension/LightQRWidgetExtension.entitlements
         PRODUCT_NAME: LightQRWidgetExtension
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "3"
         SWIFT_EMIT_LOC_STRINGS: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
     info:

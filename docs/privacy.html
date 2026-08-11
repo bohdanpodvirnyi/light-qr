@@ -20,7 +20,7 @@ a:hover{text-decoration:underline}
 </head>
 <body>
 <h1>Privacy Policy</h1>
-<p class="subtitle">LightQR: Fast QR Scanner &mdash; Effective March 17, 2026</p>
+<p class="subtitle">LightQR: Fast QR Scanner &mdash; Effective August 11, 2026</p>
 
 <h2>Summary</h2>
 <p>LightQR does not collect, store, transmit, or share any personal data. Period.</p>
@@ -32,7 +32,7 @@ a:hover{text-decoration:underline}
 <li>Does not use analytics or tracking frameworks</li>
 <li>Does not contain advertising</li>
 <li>Does not use third-party SDKs</li>
-<li>Does not make network requests (except when opening a scanned URL in your browser)</li>
+<li>Does not make its own network requests</li>
 <li>Does not store scanned QR code content</li>
 </ul>
 
@@ -40,7 +40,10 @@ a:hover{text-decoration:underline}
 <p>LightQR requires camera access solely to scan QR codes. Camera data is processed entirely on-device using Apple's AVFoundation framework. No images or video are stored, recorded, or transmitted.</p>
 
 <h2>Clipboard</h2>
-<p>When scanning a WiFi QR code or plain text, LightQR copies the result to your device clipboard. This data stays on your device and is not transmitted anywhere.</p>
+<p>When you choose Copy for plain text, LightQR places the result on your device clipboard. This data stays on your device and is not transmitted anywhere.</p>
+
+<h2>System Actions</h2>
+<p>LightQR performs actions only after you confirm them. Wi-Fi credentials are passed on-device to Apple's Network Extension framework, which displays the system join prompt. Verification-code setup data is handed directly to Apple Passwords. LightQR does not store or transmit these credentials.</p>
 
 <h2>Third-Party Services</h2>
 <p>LightQR uses zero third-party code. It is built entirely with Apple's native frameworks.</p>
