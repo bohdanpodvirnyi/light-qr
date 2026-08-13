@@ -23,10 +23,8 @@ struct ScannerView: View {
                     ResultOverlay(
                         result: result,
                         message: actionMessage,
-                        actionTitle: actionTitle(for: result),
                         isPerformingAction: isPerformingAction,
                         autoDismiss: actionMessage != nil,
-                        onAction: { performAction(result) },
                         onDismiss: dismissResult
                     )
                 }
@@ -55,34 +53,15 @@ struct ScannerView: View {
         case .wifi(let network):
             if case .unsupported(let security) = network.security {
                 actionMessage = "Unsupported Wi-Fi security: \(security)"
+            } else {
+                performAction(result)
             }
 
-        case .url, .verificationCode, .passkey, .unsupported, .text:
-            break
-        }
-    }
+        case .url, .verificationCode, .text:
+            performAction(result)
 
-    private func actionTitle(for result: ScanResult) -> String? {
-        guard actionMessage == nil, !isPerformingAction else { return nil }
-
-        switch result {
-        case .wifi(let network):
-            if case .unsupported = network.security { return nil }
-            return "Join Wi-Fi"
-        case .verificationCode:
-            return "Add to Passwords"
-        case .url(let url):
-            switch url.scheme?.lowercased() {
-            case "tel": return "Call"
-            case "mailto": return "Compose Email"
-            case "sms": return "Compose Message"
-            case "facetime", "facetime-audio": return "Start FaceTime"
-            default: return "Open Link"
-            }
-        case .text:
-            return "Copy"
         case .passkey, .unsupported:
-            return nil
+            break
         }
     }
 

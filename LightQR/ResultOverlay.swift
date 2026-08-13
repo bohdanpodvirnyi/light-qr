@@ -3,10 +3,8 @@ import SwiftUI
 struct ResultOverlay: View {
     let result: ScanResult
     let message: String?
-    let actionTitle: String?
     let isPerformingAction: Bool
     let autoDismiss: Bool
-    let onAction: () -> Void
     let onDismiss: () -> Void
 
     @State private var opacity: Double = 0
@@ -42,13 +40,6 @@ struct ResultOverlay: View {
                         Text("Working…")
                     }
                     .frame(maxWidth: .infinity)
-                } else if let actionTitle {
-                    Button(actionTitle, action: onAction)
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, 24)
