@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ScannerView: View {
     @Environment(\.openURL) private var openURL
-    @Bindable var camera: CameraManager
+    @ObservedObject var camera: CameraManager
     @State private var showOverlay = false
     @State private var actionMessage: String?
     @State private var isPerformingAction = false
@@ -32,7 +32,7 @@ struct ScannerView: View {
         }
         .preferredColorScheme(.dark)
         .persistentSystemOverlays(.hidden)
-        .onChange(of: camera.scanResult) { _, newValue in
+        .onChange(of: camera.scanResult) { newValue in
             guard let result = newValue else { return }
             handleResult(result)
         }

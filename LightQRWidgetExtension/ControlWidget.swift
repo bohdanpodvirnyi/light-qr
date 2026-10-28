@@ -1,6 +1,7 @@
 import WidgetKit
 import SwiftUI
 
+@available(iOS 18.0, *)
 struct ScanControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "com.lightqr.control") {

@@ -1,12 +1,11 @@
 import AVFoundation
-import os
+import Combine
 import UIKit
 
-@Observable
-final class CameraManager: NSObject {
-    var scanResult: ScanResult?
-    var isCameraAuthorized = false
-    var isCameraDenied = false
+final class CameraManager: NSObject, ObservableObject {
+    @Published var scanResult: ScanResult?
+    @Published var isCameraAuthorized = false
+    @Published var isCameraDenied = false
 
     let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.lightqr.session", qos: .userInitiated)

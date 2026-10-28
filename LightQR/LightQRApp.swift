@@ -2,8 +2,8 @@ import SwiftUI
 
 @main
 struct LightQRApp: App {
-    // Pre-warm camera at app init — session starts before first frame renders
-    @State private var camera = CameraManager()
+    // Keep one camera session alive for the app lifetime.
+    @StateObject private var camera = CameraManager()
 
     var body: some Scene {
         WindowGroup {

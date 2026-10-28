@@ -56,7 +56,7 @@ struct ResultOverlay: View {
             }
             scheduleDismissIfNeeded()
         }
-        .onChange(of: autoDismiss) { _, _ in
+        .onChange(of: autoDismiss) { _ in
             scheduleDismissIfNeeded()
         }
         .onDisappear {

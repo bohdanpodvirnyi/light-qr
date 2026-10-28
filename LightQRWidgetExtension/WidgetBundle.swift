@@ -5,6 +5,8 @@ import SwiftUI
 struct LightQRWidgetBundle: WidgetBundle {
     var body: some Widget {
         LockScreenWidget()
-        ScanControlWidget()
+        if #available(iOS 18.0, *) {
+            ScanControlWidget()
+        }
     }
 }
