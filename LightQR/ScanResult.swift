@@ -39,7 +39,8 @@ enum ScanResult: Equatable {
     static func parse(_ raw: String) -> ScanResult {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if trimmed.uppercased().hasPrefix("WIFI:") {
+        let prefix = trimmed.prefix(5).uppercased()
+        if prefix == "WIFI:" {
             guard let network = parseWiFiString(trimmed) else {
                 return .unsupported(
                     title: "Invalid Wi-Fi Code",
@@ -49,11 +50,12 @@ enum ScanResult: Equatable {
             return .wifi(network)
         }
 
-        if trimmed.uppercased().hasPrefix("FIDO:") {
+        if prefix == "FIDO:" {
             return .passkey
         }
 
-        let scannedScheme = URL(string: trimmed)?.scheme?.lowercased()
+        let url = URL(string: trimmed)
+        let scannedScheme = url?.scheme?.lowercased()
         if scannedScheme == "otpauth" || scannedScheme == "apple-otpauth" {
             guard let setup = parseVerificationCode(trimmed) else {
                 return .unsupported(
@@ -72,9 +74,7 @@ enum ScanResult: Equatable {
         }
 
         let openableSchemes = ["http", "https", "mailto", "tel", "sms", "facetime", "facetime-audio"]
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           openableSchemes.contains(scheme) {
+        if let url, let scannedScheme, openableSchemes.contains(scannedScheme) {
             return .url(url)
         }
 

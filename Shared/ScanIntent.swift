@@ -7,6 +7,7 @@ struct ScanIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        .result()
+        ScanTiming.events.emitEvent("Scan intent performed")
+        return .result()
     }
 }

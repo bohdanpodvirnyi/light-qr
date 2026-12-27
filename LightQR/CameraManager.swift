@@ -2,111 +2,225 @@ import AVFoundation
 import Combine
 import UIKit
 
-final class CameraManager: NSObject, ObservableObject {
-    @Published var scanResult: ScanResult?
-    @Published var isCameraAuthorized = false
-    @Published var isCameraDenied = false
+// UI state is main-actor isolated. Each background queue owns its state below.
+final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
+    @MainActor @Published private(set) var previewLayer: AVCaptureVideoPreviewLayer?
+    @MainActor @Published private(set) var isCameraDenied = false
+    @MainActor @Published private(set) var action: ScanAction?
+    @MainActor @Published private(set) var torchOn: Bool?
 
-    let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.lightqr.session", qos: .userInitiated)
+    @MainActor private var scanFinished = false
+    @MainActor private lazy var feedbackGenerator = UINotificationFeedbackGenerator()
+    @MainActor private var isInBackground = false
+    @MainActor private var scanID = 0
+
+    // Keep QR delivery independent of blocking startRunning and stopRunning calls.
     private let metadataQueue = DispatchQueue(label: "com.lightqr.metadata", qos: .userInitiated)
-    private let detectedLock = NSLock()
-    private var _hasDetected = false
-    private let feedbackGenerator = UINotificationFeedbackGenerator()
+    private var pendingScanID: Int? = 0
 
-    private var hasDetected: Bool {
-        get { detectedLock.withLock { _hasDetected } }
-        set { detectedLock.withLock { _hasDetected = newValue } }
-    }
+    // Session configuration and lifecycle are serialized on sessionQueue.
+    private let sessionQueue = DispatchQueue(label: "com.lightqr.session", qos: .userInitiated)
+    private lazy var session: AVCaptureSession = {
+        let session = AVCaptureSession()
+        ScanTiming.events.emitEvent("Camera session created")
+        return session
+    }()
+    private lazy var metadataOutput = AVCaptureMetadataOutput()
+    private var device: AVCaptureDevice?
+    private var recovery: QRRecovery?
+    private lazy var videoOutput = AVCaptureVideoDataOutput()
+    private var focusExpansionScheduled = false
+    private var previewObservation: NSKeyValueObservation?
+    private var captureID: Int? = 0
 
     override init() {
         super.init()
-        feedbackGenerator.prepare()
-        checkPermissionAndConfigure()
+        sessionQueue.async { self.checkPermissionAndConfigure() }
     }
-
-    // MARK: - Permission + Configuration
 
     private func checkPermissionAndConfigure() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            DispatchQueue.main.async { self.isCameraAuthorized = true }
-            sessionQueue.async { self.configureSession() }
+            prepareSession()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 guard let self else { return }
-                DispatchQueue.main.async {
-                    self.isCameraAuthorized = granted
-                    self.isCameraDenied = !granted
-                }
                 if granted {
-                    self.sessionQueue.async { self.configureSession() }
+                    self.sessionQueue.async { self.prepareSession() }
+                } else {
+                    DispatchQueue.main.async { self.isCameraDenied = true }
                 }
             }
         default:
-            DispatchQueue.main.async {
-                self.isCameraDenied = true
-            }
+            DispatchQueue.main.async { self.isCameraDenied = true }
         }
     }
 
-    private func configureSession() {
+    private func prepareSession() {
+        ScanTiming.events.emitEvent("Camera setup started")
+        // Discover the input independently. The serial queue finishes creating the
+        // session before it can receive the input and connect the capture graph.
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                  let input = try? AVCaptureDeviceInput(device: device)
+            else {
+                ScanTiming.events.emitEvent("Camera input unavailable")
+                return
+            }
+            ScanTiming.events.emitEvent("Camera input ready")
+            self.sessionQueue.async { self.configureSession(input: input) }
+        }
+        // Prepare the preview and both outputs while the back camera is being discovered.
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspectFill
+        metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.automaticallyConfiguresOutputBufferDimensions = false
+        videoOutput.deliversPreviewSizedOutputBuffers = false
+        previewObservation = layer.observe(\.isPreviewing, options: [.new]) { [weak self] _, change in
+            if change.newValue == true {
+                ScanTiming.events.emitEvent("Preview streaming")
+                DispatchQueue.main.async { self?.updateScanRegion() }
+            }
+        }
+        DispatchQueue.main.async {
+            self.previewLayer = layer
+            self.feedbackGenerator.prepare()
+        }
+        ScanTiming.events.emitEvent("Camera outputs prepared")
+    }
+
+    private func configureSession(input: AVCaptureDeviceInput) {
         session.beginConfiguration()
         session.sessionPreset = .high
 
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input)
-        else {
+        guard session.canAddInput(input) else {
             session.commitConfiguration()
             return
         }
         session.addInput(input)
 
-        let metadataOutput = AVCaptureMetadataOutput()
         guard session.canAddOutput(metadataOutput) else {
             session.commitConfiguration()
             return
         }
         session.addOutput(metadataOutput)
-        metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
+        guard metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
+            session.commitConfiguration()
+            return
+        }
         metadataOutput.metadataObjectTypes = [.qr]
 
-        for connection in session.connections {
-            if connection.isVideoStabilizationSupported {
-                connection.preferredVideoStabilizationMode = .off
+        // Keep the video output connected across scans. Metadata works independently
+        // on devices where the session cannot also deliver full-resolution frames.
+        if session.canAddOutput(videoOutput) {
+            session.addOutput(videoOutput)
+            if let connection = videoOutput.connection(with: .video) {
+                // Match the rear camera's native metadata coordinates.
+                if #available(iOS 17, *) {
+                    if connection.isVideoRotationAngleSupported(0) { connection.videoRotationAngle = 0 }
+                } else if connection.isVideoOrientationSupported {
+                    connection.videoOrientation = .landscapeRight
+                }
             }
+        } else {
+            ScanTiming.events.emitEvent("Recovery unavailable")
         }
 
+        for connection in session.connections where connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .off
+        }
         session.commitConfiguration()
-
-        // Configure device BEFORE starting — first frames use correct settings
-        configureDevice(device)
-        session.startRunning()
+        device = input.device
+        ScanTiming.events.emitEvent("Camera configured")
+        startIfNeeded()
     }
 
-    private func configureDevice(_ device: AVCaptureDevice) {
+    @MainActor
+    func updateScanRegion() {
+        guard let layer = previewLayer, layer.isPreviewing, !layer.bounds.isEmpty else { return }
+        // Exclude only what the aspect-fill preview crops. Keep edge codes visible.
+        let visible = layer.metadataOutputRectConverted(fromLayerRect: layer.bounds)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !visible.isEmpty else { return }
+        sessionQueue.async {
+            guard let id = self.captureID, self.session.isRunning else { return }
+            if self.metadataOutput.rectOfInterest != visible {
+                self.metadataOutput.rectOfInterest = visible
+                self.recovery?.updateRegion(visible)
+            }
+            guard !self.focusExpansionScheduled else { return }
+            self.focusExpansionScheduled = true
+            self.sessionQueue.asyncAfter(deadline: .now() + .milliseconds(800)) {
+                self.expandFocusRange(id: id)
+            }
+        }
+    }
+
+    private func expandFocusRange(id: Int) {
+        guard captureID == id, session.isRunning, let device else { return }
+        // Give the near range first chance, then allow focus on farther codes.
+        if device.isAutoFocusRangeRestrictionSupported, device.autoFocusRangeRestriction == .near {
+            do {
+                try device.lockForConfiguration()
+                device.autoFocusRangeRestriction = .none
+                device.unlockForConfiguration()
+            } catch {
+                ScanTiming.events.emitEvent("Focus range unavailable")
+            }
+        }
+        if device.hasTorch, device.isTorchAvailable {
+            publishTorch(false, id: id)
+        }
+    }
+
+    private func prepareRecovery(id: Int) {
+        guard videoOutput.connection(with: .video) != nil else { return }
+        let reader = QRRecovery(visible: metadataOutput.rectOfInterest) { [weak self] value, decoder in
+            guard let self else { return }
+            self.metadataQueue.async {
+                guard self.pendingScanID == id else { return }
+                switch decoder {
+                case .denoise: ScanTiming.events.emitEvent("Denoised QR recovered")
+                case .fineDetail: ScanTiming.events.emitEvent("Fine detail QR recovered")
+                case .original: ScanTiming.events.emitEvent("Unfiltered QR recovered")
+                case .motion: ScanTiming.events.emitEvent("Motion QR recovered")
+                }
+                self.consume(value)
+            }
+        }
+        recovery = reader
+        videoOutput.setSampleBufferDelegate(reader, queue: reader.queue)
+    }
+
+    @MainActor
+    func focus(at point: CGPoint) {
+        guard !isInBackground, !scanFinished else { return }
+        sessionQueue.async { [scanID] in
+            guard self.captureID == scanID, let device = self.device else { return }
+            self.configureDevice(device, at: point)
+            ScanTiming.events.emitEvent("Focus requested")
+        }
+    }
+
+    private func configureDevice(_ device: AVCaptureDevice, at point: CGPoint? = nil) {
         do { try device.lockForConfiguration() } catch { return }
         defer { device.unlockForConfiguration() }
-
-        let center = CGPoint(x: 0.5, y: 0.5)
-
-        if device.isFocusPointOfInterestSupported {
-            device.focusPointOfInterest = center
-        }
-
+        let target = point ?? CGPoint(x: 0.5, y: 0.5)
         if device.isAutoFocusRangeRestrictionSupported {
-            device.autoFocusRangeRestriction = .near
+            device.autoFocusRangeRestriction = point == nil ? .near : .none
         }
         if device.isSmoothAutoFocusSupported {
             device.isSmoothAutoFocusEnabled = false
         }
+        if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = target
+        }
         if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
-
         if device.isExposurePointOfInterestSupported {
-            device.exposurePointOfInterest = center
+            device.exposurePointOfInterest = target
         }
         if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
@@ -116,25 +230,99 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    @MainActor
+    func toggleTorch() {
+        guard torchOn != nil, !isInBackground, !scanFinished else { return }
+        sessionQueue.async { [scanID] in
+            guard self.captureID == scanID, let device = self.device else { return }
+            self.setTorch(device, enabled: device.torchMode != .on)
+            self.publishTorch(device.torchMode == .on, id: scanID)
+        }
+    }
+
+    private func publishTorch(_ enabled: Bool, id: Int) {
+        DispatchQueue.main.async {
+            guard self.scanID == id, !self.scanFinished, !self.isInBackground else { return }
+            self.torchOn = enabled
+        }
+    }
+
+    private func setTorch(_ device: AVCaptureDevice, enabled: Bool) {
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if enabled, device.isTorchAvailable, device.isTorchModeSupported(.on) {
+                try device.setTorchModeOn(level: 0.25)
+            } else if device.isTorchModeSupported(.off) {
+                device.torchMode = .off
+            }
+            ScanTiming.events.emitEvent("Torch changed")
+        } catch {
+            ScanTiming.events.emitEvent("Torch unavailable")
+        }
+    }
+
     // MARK: - Session Control
 
-    func resetScanner() {
-        hasDetected = false
-        DispatchQueue.main.async {
-            self.scanResult = nil
+    private func startIfNeeded() {
+        guard let captureID, let device, !session.isRunning else { return }
+        prepareRecovery(id: captureID)
+        configureDevice(device)
+        ScanTiming.events.emitEvent("Camera start requested")
+        session.startRunning()
+        if session.isRunning {
+            ScanTiming.events.emitEvent("Camera running")
+        } else {
+            ScanTiming.events.emitEvent("Camera start failed")
         }
-        sessionQueue.async {
-            if !self.session.isRunning {
-                self.session.startRunning()
-            }
+    }
+
+    @MainActor
+    func resetScanner() {
+        // A widget URL and foreground notification can arrive for the same launch.
+        guard isInBackground || action != nil else { return }
+        isInBackground = false
+        scanID += 1
+        scanFinished = false
+        action = nil
+        sessionQueue.async { [scanID] in
+            // Enqueue after the previous stop so old frames cannot claim the next scan.
+            self.metadataQueue.async { self.pendingScanID = scanID }
+            self.captureID = scanID
+            self.startIfNeeded()
         }
         feedbackGenerator.prepare()
     }
 
+    @MainActor
+    func dismissResult() {
+        // An overlay's dismissal timer can fire after the app leaves the foreground.
+        guard !isInBackground else { return }
+        resetScanner()
+    }
+
+    @MainActor
     func stopSession() {
+        isInBackground = true
+        pauseCapture()
+    }
+
+    @MainActor
+    private func pauseCapture() {
+        scanFinished = true
+        if torchOn != nil { torchOn = nil }
         sessionQueue.async {
-            if self.session.isRunning {
+            self.captureID = nil
+            self.focusExpansionScheduled = false
+            if let device = self.device, device.torchMode == .on {
+                self.setTorch(device, enabled: false)
+            }
+            if self.device != nil, self.session.isRunning {
                 self.session.stopRunning()
+            }
+            if self.recovery != nil {
+                self.videoOutput.setSampleBufferDelegate(nil, queue: nil)
+                self.recovery = nil
             }
         }
     }
@@ -148,25 +336,29 @@ extension CameraManager: AVCaptureMetadataOutputObjectsDelegate {
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        guard let stringValue = metadataObjects.compactMap({ object in
+        guard pendingScanID != nil, let stringValue = metadataObjects.lazy.compactMap({ object in
             (object as? AVMetadataMachineReadableCodeObject)?.stringValue
         }).first(where: { !$0.isEmpty }) else { return }
 
-        let alreadyDetected: Bool = detectedLock.withLock {
-            if _hasDetected { return true }
-            _hasDetected = true
-            return false
-        }
-        guard !alreadyDetected else { return }
+        ScanTiming.events.emitEvent("Native QR detected")
+        consume(stringValue)
+    }
 
+    // Native metadata and recovery compete for the same scan on metadataQueue.
+    private func consume(_ stringValue: String) {
+        guard let pendingScanID else { return }
+        self.pendingScanID = nil
+        ScanTiming.events.emitEvent("QR detected")
         let result = ScanResult.parse(stringValue)
-
         DispatchQueue.main.async {
+            guard !self.isInBackground, self.scanID == pendingScanID else { return }
+            ScanAction(result: result).perform { action in
+                guard !self.isInBackground, self.scanID == pendingScanID, self.action == nil else { return }
+                ScanTiming.events.emitEvent("Overlay requested")
+                self.action = action
+            }
+            self.pauseCapture()
             self.feedbackGenerator.notificationOccurred(.success)
-            self.scanResult = result
         }
-
-        // Stop on sessionQueue — AVFoundation requires it
-        sessionQueue.async { self.session.stopRunning() }
     }
 }

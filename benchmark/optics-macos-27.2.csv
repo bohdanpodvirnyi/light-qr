@@ -1,0 +1,10 @@
+scene,frames,coreimage,original,denoise,fineDetail,motion,combined
+clear,24,24,24,24,24,24,24
+dim,24,16,20,23,14,16,23
+grain,24,8,8,15,0,0,15
+shadow,24,15,24,23,23,24,24
+blur,24,14,15,11,19,22,22
+motion,24,9,10,8,11,13,13
+glare,24,13,18,19,18,16,21
+distant,24,11,16,0,23,16,23
+total,192,110,135,123,132,131,165

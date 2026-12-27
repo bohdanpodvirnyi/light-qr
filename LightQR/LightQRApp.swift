@@ -2,17 +2,21 @@ import SwiftUI
 
 @main
 struct LightQRApp: App {
-    // Keep one camera session alive for the app lifetime.
-    @StateObject private var camera = CameraManager()
+    // Start preparing the camera in parallel with SwiftUI scene creation.
+    private let camera: CameraManager
+
+    init() {
+        ScanTiming.events.emitEvent("App init")
+        camera = CameraManager()
+    }
 
     var body: some Scene {
         WindowGroup {
             ScannerView(camera: camera)
                 .onOpenURL { url in
-                    // Handle lightqr://scan deep link from lock screen widget
-                    if url.scheme == "lightqr" {
-                        camera.resetScanner()
-                    }
+                    guard url.scheme == "lightqr" else { return }
+                    ScanTiming.events.emitEvent("Widget URL received")
+                    camera.resetScanner()
                 }
         }
     }

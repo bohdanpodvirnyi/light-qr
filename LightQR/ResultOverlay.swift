@@ -1,10 +1,7 @@
 import SwiftUI
 
 struct ResultOverlay: View {
-    let result: ScanResult
-    let message: String?
-    let isPerformingAction: Bool
-    let autoDismiss: Bool
+    @ObservedObject var action: ScanAction
     let onDismiss: () -> Void
 
     @State private var opacity: Double = 0
@@ -28,13 +25,13 @@ struct ResultOverlay: View {
                     .accessibilityLabel("Dismiss")
                 }
 
-                if let message {
+                if let message = action.actionMessage {
                     Text(message)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
 
-                if isPerformingAction {
+                if action.isPerformingAction {
                     HStack(spacing: 10) {
                         ProgressView()
                         Text("Working…")
@@ -56,7 +53,7 @@ struct ResultOverlay: View {
             }
             scheduleDismissIfNeeded()
         }
-        .onChange(of: autoDismiss) { _ in
+        .onChange(of: action.actionMessage != nil) { _ in
             scheduleDismissIfNeeded()
         }
         .onDisappear {
@@ -66,7 +63,7 @@ struct ResultOverlay: View {
 
     @ViewBuilder
     private var resultSummary: some View {
-        switch result {
+        switch action.result {
         case .wifi(let network):
             VStack(alignment: .leading, spacing: 4) {
                 Label("Wi-Fi: \(network.ssid)", systemImage: "wifi")
@@ -119,7 +116,7 @@ struct ResultOverlay: View {
 
     private func scheduleDismissIfNeeded() {
         dismissTask?.cancel()
-        guard autoDismiss else { return }
+        guard action.actionMessage != nil else { return }
 
         dismissTask = Task {
             try? await Task.sleep(for: .seconds(2.0))
