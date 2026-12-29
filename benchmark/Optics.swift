@@ -6,7 +6,9 @@ import Foundation
 @main
 struct Optics {
     static let context = CIContext()
-    static let width = 960, height = 540
+    static let firstRead = CommandLine.arguments.dropFirst().first == "--first-read"
+    static let width = firstRead ? 1920 : 960
+    static let height = firstRead ? 1080 : 540
     static let bounds = CGRect(x: 0, y: 0, width: width, height: height)
     enum Scene: String, CaseIterable {
         case clear, dim, grain, shadow, blur, motion, glare, distant
@@ -18,9 +20,10 @@ struct Optics {
         generator.correctionLevel = "M"
         let qr = generator.outputImage!
         let step = Double(index % 6)
-        let scale = scene == .distant ? 1.45 + 0.27 * step : Double(5 + index % 4)
+        let normalScale = firstRead ? 4 + index % 9 : 5 + index % 4
+        let scale = scene == .distant ? 1.45 + 0.27 * step : Double(normalScale)
         let size = scale * qr.extent.width
-        let x = Double(width) / 2 + Double(index % 3 - 1) * 147
+        let x = Double(width) / 2 + Double(index % 3 - 1) * (firstRead ? 328 : 147)
         let y = Double(height) / 2 + (index < 24 ? 0 : 22)
         let white = CIImage(color: .white).cropped(to: bounds)
         let base = qr.samplingNearest()
@@ -70,7 +73,47 @@ struct Optics {
     static let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: context,
                                      options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])!
 
+    // Run each decoder in its own process to isolate first-use overhead.
+    static func measureFirstRead(_ method: String, batch: Int) throws {
+        var quickReader: QuickQRReader?
+        for n in 0..<13 {
+            try autoreleasepool {
+                let index = batch * 13 + n
+                let scene: Scene = n >= 9 ? .distant : .clear
+                let payload = "https://example.org/" + String(repeating: "q", count: index % 7 * 6) + String(index)
+                let input = frame(scene, index, payload)
+                var destination: CVPixelBuffer?
+                let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+                CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                                    attrs, &destination)
+                guard let buffer = destination else { throw CocoaError(.coderInvalidValue) }
+                context.render(input, to: buffer)
+                let start = DispatchTime.now().uptimeNanoseconds
+                let image = CIImage(cvPixelBuffer: buffer)
+                let results: [String]
+                if method == "quick" {
+                    if quickReader == nil { quickReader = QuickQRReader() }
+                    results = quickReader!.decode(image)
+                } else if let decoder = QRDecoder(rawValue: method) {
+                    results = try decoder.decode(image)
+                } else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+                let phase = n == 0 ? "first" : n < 9 ? "warm" : "small"
+                print("\(method),\(batch),\(phase),\(results == [payload] ? 1 : 0),\(ms)")
+            }
+        }
+    }
+
     static func main() throws {
+        if firstRead {
+            guard CommandLine.arguments.count == 4, let batch = Int(CommandLine.arguments[3]) else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            try measureFirstRead(CommandLine.arguments[2], batch: batch)
+            return
+        }
         print("scene,index,decoder,correct,wrong,ms")
         for scene in Scene.allCases {
             for index in 0..<48 {

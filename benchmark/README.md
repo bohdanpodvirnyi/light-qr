@@ -66,6 +66,16 @@ Each 960 × 540 grayscale frame contains one generated QR code. Vary payload, ro
 
 [macOS 27.2 results](optics-macos-27.2.csv) show 110/192 for Core Image, 135/192 for unfiltered Vision and 165/192 for the union of the four Vision passes. No pass reported an incorrect payload on this batch. The union counts each frame once if any Vision pass succeeded. It estimates coverage for a stationary scene. It does not measure the shipping AVFoundation detector, live capture, iPhone latency or false positives in scenes without a code.
 
-The app configures native metadata detection and full-resolution video in one capture session. Vision starts on the first available frame when supported and thermal conditions allow. It samples at most four frames per second on a separate queue, rotating through denoising with gamma adjustment, fine sharpening, unfiltered Vision and wider sharpening. The first valid result from either reader wins. After 800 ms of visible preview without a result, the camera widens autofocus range and shows the manual torch control on supported devices.
+## Recognition in good light
 
-In Instruments, compare `Camera setup started`, `Camera start requested`, `First video frame`, `Preview streaming`, `Native QR detected` or the winning recovery marker, and `URL requested` on a real iPhone. Check both clear and difficult codes on cold and warm launches. The simulator launch benchmark bypasses both readers.
+Compile the same optics executable as above, then run `python3 -B benchmark/first_read.py`. It writes `build/first-read.csv`. Each method gets 12 fresh processes in rotating order. Each process receives one initial clear frame, eight more clear frames and four small-code frames. All methods get identical generated 1920 × 1080 YUV buffers. Timing starts after image generation and includes decoder initialization on the first call. A hit requires the exact payload and no other result.
+
+The [recorded macOS run](first-read-macos-27.2.csv) compares build 7's denoising Vision pass, unfiltered Vision and the new Core Image reader. All three read 108/108 clear frames. Median first calls took 69.47, 65.70 and 18.29 ms respectively. Core Image read 25/48 small codes, compared with 32/48 for unfiltered Vision. Keep Vision available for difficult frames.
+
+This measures the secondary reader in isolation. It excludes native metadata, autofocus, live frame delivery and opening the URL. The app prepares Core Image concurrently with camera startup. Actual preview buffer sizes vary by device.
+
+## Live camera
+
+The high-preset native QR reader runs continuously. A separate queue uses preview-sized buffers, trying Core Image on the first three delivered frames without a timer. It then starts Vision on the next frame and rotates the four Vision passes at most four times per second. At nominal temperature, an extra Core Image read fits between Vision passes. At serious or critical temperature only native detection runs. The first valid result wins. After 800 ms of visible preview without a result, the camera widens autofocus range and shows the manual torch control on supported devices.
+
+In Instruments, compare `Camera start requested` to `First video frame` separately from `First video frame` to `QR detected`. Native metadata can win before the video callback. Check `Focus adjusting`, `Focus settled` and the winning reader marker. Compare builds on the same iPhone with a fixed code and distance, both aiming before launch and moving the code into view after launch. Separate cold and warm launches. The simulator launch benchmark bypasses both readers.

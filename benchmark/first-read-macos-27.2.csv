@@ -1,0 +1,10 @@
+method,phase,exact,attempts,median_ms
+denoise,first,12,12,69.47
+denoise,warm,96,96,16.49
+denoise,small,0,48,20.12
+original,first,12,12,65.70
+original,warm,96,96,13.80
+original,small,32,48,19.33
+quick,first,12,12,18.29
+quick,warm,96,96,6.67
+quick,small,25,48,5.81

@@ -31,6 +31,7 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
     private lazy var videoOutput = AVCaptureVideoDataOutput()
     private var focusExpansionScheduled = false
     private var previewObservation: NSKeyValueObservation?
+    private var focusObservation: NSKeyValueObservation?
     private var captureID: Int? = 0
 
     override init() {
@@ -76,7 +77,9 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
         metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.automaticallyConfiguresOutputBufferDimensions = false
-        videoOutput.deliversPreviewSizedOutputBuffers = false
+        // Favor responsive autofocus and exposure on the preview stream. The
+        // native QR output still uses the session's high capture preset.
+        videoOutput.deliversPreviewSizedOutputBuffers = true
         previewObservation = layer.observe(\.isPreviewing, options: [.new]) { [weak self] _, change in
             if change.newValue == true {
                 ScanTiming.events.emitEvent("Preview streaming")
@@ -112,7 +115,7 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
         metadataOutput.metadataObjectTypes = [.qr]
 
         // Keep the video output connected across scans. Metadata works independently
-        // on devices where the session cannot also deliver full-resolution frames.
+        // on devices where the session cannot also deliver video frames.
         if session.canAddOutput(videoOutput) {
             session.addOutput(videoOutput)
             if let connection = videoOutput.connection(with: .video) {
@@ -132,6 +135,13 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
         }
         session.commitConfiguration()
         device = input.device
+        focusObservation = input.device.observe(\.isAdjustingFocus, options: [.new]) { _, change in
+            if change.newValue == true {
+                ScanTiming.events.emitEvent("Focus adjusting")
+            } else {
+                ScanTiming.events.emitEvent("Focus settled")
+            }
+        }
         ScanTiming.events.emitEvent("Camera configured")
         startIfNeeded()
     }
@@ -164,6 +174,10 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
             do {
                 try device.lockForConfiguration()
                 device.autoFocusRangeRestriction = .none
+                // A range change takes effect only when focus mode is applied.
+                if device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusMode = .continuousAutoFocus
+                }
                 device.unlockForConfiguration()
             } catch {
                 ScanTiming.events.emitEvent("Focus range unavailable")
@@ -176,16 +190,11 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
 
     private func prepareRecovery(id: Int) {
         guard videoOutput.connection(with: .video) != nil else { return }
-        let reader = QRRecovery(visible: metadataOutput.rectOfInterest) { [weak self] value, decoder in
+        let reader = QRRecovery(visible: metadataOutput.rectOfInterest) { [weak self] value, marker in
             guard let self else { return }
             self.metadataQueue.async {
                 guard self.pendingScanID == id else { return }
-                switch decoder {
-                case .denoise: ScanTiming.events.emitEvent("Denoised QR recovered")
-                case .fineDetail: ScanTiming.events.emitEvent("Fine detail QR recovered")
-                case .original: ScanTiming.events.emitEvent("Unfiltered QR recovered")
-                case .motion: ScanTiming.events.emitEvent("Motion QR recovered")
-                }
+                ScanTiming.events.emitEvent(marker)
                 self.consume(value)
             }
         }
@@ -207,25 +216,34 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
         do { try device.lockForConfiguration() } catch { return }
         defer { device.unlockForConfiguration() }
         let target = point ?? CGPoint(x: 0.5, y: 0.5)
-        if device.isAutoFocusRangeRestrictionSupported {
-            device.autoFocusRangeRestriction = point == nil ? .near : .none
+        // Reapplying an unchanged focus or exposure mode on warm starts can
+        // restart adjustment. Always honor an explicit tap, even at the center.
+        let range: AVCaptureDevice.AutoFocusRangeRestriction = point == nil ? .near : .none
+        var refocus = point != nil || device.focusMode != .continuousAutoFocus
+        if device.isAutoFocusRangeRestrictionSupported, device.autoFocusRangeRestriction != range {
+            device.autoFocusRangeRestriction = range
+            refocus = true
         }
-        if device.isSmoothAutoFocusSupported {
+        if device.isSmoothAutoFocusSupported, device.isSmoothAutoFocusEnabled {
             device.isSmoothAutoFocusEnabled = false
         }
-        if device.isFocusPointOfInterestSupported {
+        if device.isFocusPointOfInterestSupported, device.focusPointOfInterest != target {
             device.focusPointOfInterest = target
+            refocus = true
         }
-        if device.isFocusModeSupported(.continuousAutoFocus) {
+        if refocus, device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
-        if device.isExposurePointOfInterestSupported {
+
+        var meter = point != nil || device.exposureMode != .continuousAutoExposure
+        if device.isExposurePointOfInterestSupported, device.exposurePointOfInterest != target {
             device.exposurePointOfInterest = target
+            meter = true
         }
-        if device.isExposureModeSupported(.continuousAutoExposure) {
+        if meter, device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
         }
-        if device.isLowLightBoostSupported {
+        if device.isLowLightBoostSupported, !device.automaticallyEnablesLowLightBoostWhenAvailable {
             device.automaticallyEnablesLowLightBoostWhenAvailable = true
         }
     }

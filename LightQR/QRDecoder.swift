@@ -1,6 +1,16 @@
 import CoreImage
 import Vision
 
+// Confine the detector to the video delegate's queue. Reuse it across early frames.
+final class QuickQRReader {
+    private let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                      options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+
+    func decode(_ image: CIImage) -> [String] {
+        detector?.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString } ?? []
+    }
+}
+
 // One pass per sampled frame. Smoothing helps noisy codes but erases small modules.
 enum QRDecoder: String, CaseIterable {
     case denoise, fineDetail, original, motion

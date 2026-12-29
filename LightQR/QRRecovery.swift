@@ -4,14 +4,20 @@ import CoreImage
 // One delegate per scan. Vision never runs on the metadata or session queues.
 final class QRRecovery: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: "com.lightqr.recovery", qos: .userInitiated)
-    private let onCode: (String, QRDecoder) -> Void
+    private let onCode: (String, StaticString) -> Void
     private var visible: CGRect
     private var nextFrame: DispatchTime?
+    private lazy var quickReader = QuickQRReader()
+    private var quickFramesLeft = 3
+    private var nextVision = DispatchTime.now()
     private var pass = 0
 
-    init(visible: CGRect, onCode: @escaping (String, QRDecoder) -> Void) {
+    init(visible: CGRect, onCode: @escaping (String, StaticString) -> Void) {
         self.visible = visible
         self.onCode = onCode
+        super.init()
+        // Prepare concurrently with camera startup, without blocking the session.
+        queue.async { _ = self.quickReader }
     }
 
     func updateRegion(_ rect: CGRect) {
@@ -29,8 +35,10 @@ final class QRRecovery: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             nextFrame = now + .seconds(1)
             return
         }
-        // The first frame runs immediately. Only subsequent frames are throttled.
-        nextFrame = now + .milliseconds(250)
+        // Try consecutive frames while the lens settles. After that, fit one
+        // quick read between Vision passes for codes that enter the view later.
+        let spacing = thermalState == .nominal ? 125 : 250
+        nextFrame = quickFramesLeft > 0 ? now : now + .milliseconds(spacing)
 
         // Metadata uses top-left normalized coordinates. Core Image uses bottom-left pixels.
         let image = CIImage(cvPixelBuffer: buffer)
@@ -41,12 +49,29 @@ final class QRRecovery: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard !rect.isEmpty else { return }
         let frame = image.cropped(to: rect)
             .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-        let decoder = QRDecoder.allCases[pass]
-        pass = (pass + 1) % QRDecoder.allCases.count
+        let codes: [String]
+        let marker: StaticString
+        if quickFramesLeft > 0 || now < nextVision {
+            codes = quickReader.decode(frame)
+            marker = "Core Image QR detected"
+            if quickFramesLeft > 0 { quickFramesLeft -= 1 }
+        } else {
+            nextVision = now + .milliseconds(250)
+            let decoder = QRDecoder.allCases[pass]
+            pass = (pass + 1) % QRDecoder.allCases.count
+            guard let results = try? decoder.decode(frame) else { return }
+            codes = results
+            switch decoder {
+            case .denoise: marker = "Denoised QR recovered"
+            case .fineDetail: marker = "Fine detail QR recovered"
+            case .original: marker = "Unfiltered QR recovered"
+            case .motion: marker = "Motion QR recovered"
+            }
+        }
         // Drop a delayed result if the user may already be aiming at a new code.
-        guard let codes = try? decoder.decode(frame), codes.count == 1,
+        guard codes.count == 1,
               let code = codes.first, !code.isEmpty,
               DispatchTime.now() < now + .milliseconds(500) else { return }
-        onCode(code, decoder)
+        onCode(code, marker)
     }
 }
