@@ -1,0 +1,7 @@
+version,scene,exact,attempts,median_ms,p95_ms
+build8,immediate,10,10,11.21,12.59
+build8,delayed,40,40,90.85,148.56
+build8,refocus,10,10,75.74,155.42
+current,immediate,10,10,11.19,12.31
+current,delayed,40,40,18.86,24.10
+current,refocus,10,10,27.81,40.30

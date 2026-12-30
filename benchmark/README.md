@@ -74,8 +74,22 @@ The [recorded macOS run](first-read-macos-27.2.csv) compares build 7's denoising
 
 This measures the secondary reader in isolation. It excludes native metadata, autofocus, live frame delivery and opening the URL. The app prepares Core Image concurrently with camera startup. Actual preview buffer sizes vary by device.
 
+## Recognition as focus settles
+
+Run `python3 -B benchmark/stream.py` on macOS. This builds temporary copies of the secondary reader from build 8 (`ef07413`) and the workspace. The harness replaces the camera callback signature to inject sample buffers. It uses a no-op focus callback for build 8, which only logged focus changes. Raw timings go to `build/stream/reads.csv`.
+
+Each variant sees 60 matched 1080p sequences across five batches in alternating order. Frames arrive at a simulated 30 fps. The harness skips stale frames on overrun and records the first result. Timing starts at the scheduled arrival of the first sharp frame, including any missed frames and host scheduling overhead. Only exact payloads contribute to median and nearest-rank p95.
+
+- 10 sequences start sharp.
+- 40 switch from heavy blur to sharp at frames 4–23, without a focus notification.
+- 10 switch at frames 30–39 with a simulated focus-settled notification.
+
+The [recorded comparison](stream-macos-27.2.csv) isolates scheduling and decoding on the Mac. It excludes native metadata detection, actual lens movement, camera startup and URL handling. The switch to sharp is instantaneous and the late focus notification is idealized. A real iPhone can read a code through native metadata before either secondary reader.
+
 ## Live camera
 
-The high-preset native QR reader runs continuously. A separate queue uses preview-sized buffers, trying Core Image on the first three delivered frames without a timer. It then starts Vision on the next frame and rotates the four Vision passes at most four times per second. At nominal temperature, an extra Core Image read fits between Vision passes. At serious or critical temperature only native detection runs. The first valid result wins. After 800 ms of visible preview without a result, the camera widens autofocus range and shows the manual torch control on supported devices.
+Native QR detection runs continuously. The secondary reader tries Core Image on each delivered frame for the first 800 ms at nominal temperature. Focus settling opens another 150 ms window. Outside those windows, it samples at most eight times per second at nominal temperature and four at fair temperature. It always tries the first three frames before scheduling Vision, except when serious or critical heat suspends secondary decoding.
+
+After the first three frames, Vision can process a miss on a separate queue, up to four times per second. Only one Vision request can be active per scan. The first valid result wins. After 800 ms of visible preview without a result, the camera widens autofocus range and shows the manual torch control on supported devices.
 
 In Instruments, compare `Camera start requested` to `First video frame` separately from `First video frame` to `QR detected`. Native metadata can win before the video callback. Check `Focus adjusting`, `Focus settled` and the winning reader marker. Compare builds on the same iPhone with a fixed code and distance, both aiming before launch and moving the code into view after launch. Separate cold and warm launches. The simulator launch benchmark bypasses both readers.

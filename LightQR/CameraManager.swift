@@ -135,11 +135,12 @@ final class CameraManager: NSObject, ObservableObject, @unchecked Sendable {
         }
         session.commitConfiguration()
         device = input.device
-        focusObservation = input.device.observe(\.isAdjustingFocus, options: [.new]) { _, change in
+        focusObservation = input.device.observe(\.isAdjustingFocus, options: [.new]) { [weak self] _, change in
             if change.newValue == true {
                 ScanTiming.events.emitEvent("Focus adjusting")
             } else {
                 ScanTiming.events.emitEvent("Focus settled")
+                self?.sessionQueue.async { [weak self] in self?.recovery?.focusSettled() }
             }
         }
         ScanTiming.events.emitEvent("Camera configured")
